@@ -48,3 +48,26 @@ dotnet build
 | `Z` | Cambiar encuadre (Llenar / Completo) |
 | `L` | Abrir / cerrar lista y descubrimiento |
 | `F11` / Doble clic | Pantalla completa |
+
+## Roadmap / Ideas pendientes
+
+### Experiencia visual y ambiente
+- [ ] **Auto-cambio (modo presentación):** cambiar de paisaje automáticamente cada 5, 10, 30 min o 1 h, con barra de progreso sutil.
+- [ ] **Filtro día / atardecer / noche:** filtrar cámaras según la hora local del lugar.
+- [ ] **Clima en vivo del lugar:** mostrar temperatura y tiempo actual usando Open-Meteo (sin API key).
+- [ ] **Sonido ambiente mezclable:** añadir lluvia, viento, olas o chimenea suave encima del vídeo cuando la cámara no tenga audio.
+
+### Más paisajes y exploración
+- [ ] **Mini-mapa mundial:** mostrar la ubicación exacta de la cámara actual y permitir hacer clic en otro punto para saltar allí.
+- [ ] **Más categorías:** *Espacio / ISS*, *Volcanes*, *Animales / Fauna*, *Trenes (cabinas en vivo)*, *Lluvia / Nieve* y *Aeropuertos*.
+- [ ] **Ocultar cámaras:** botón para ignorar una cámara concreta y no volver a mostrarla.
+- [ ] **Ampliar `wwwroot/catalog.json`:** pasar de 21 a ~60–100 cámaras verificadas para que la versión web también tenga gran variedad.
+
+### Funciones exclusivas de escritorio (Windows)
+- [ ] **Modo ventana flotante (*Always on Top*) / fondo de pantalla en vivo.**
+- [ ] **Icono en la bandeja del sistema (system tray):** cambiar de paisaje o pausar sin abrir la ventana.
+- [ ] **Atajos globales** y opción de iniciar con Windows.
+- [ ] **Release portátil en GitHub:** generar un `.exe` listo para descargar sin necesitar el SDK de .NET instalado.
+
+### Calidad y mantenimiento
+- [ ] **Verificación automática del catálogo con GitHub Actions:** workflow programado que compruebe qué cámaras de `wwwroot/catalog.json` siguen en vivo y reemplace las caídas automáticamente.
