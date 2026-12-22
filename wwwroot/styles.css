@@ -591,6 +591,36 @@ body.drawer-open .drawer {
   cursor: default;
 }
 
+.custom-cam-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.custom-cam-form input {
+  width: 100%;
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  outline: none;
+  user-select: text;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.custom-cam-form input::placeholder {
+  color: rgba(235, 240, 248, 0.45);
+}
+
+.custom-cam-form input:focus {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(255, 255, 255, 0.09);
+}
+
 .drawer-list {
   flex: 1;
   overflow-y: auto;

@@ -1,6 +1,12 @@
 # WindowsPlay
 
-App de escritorio para Windows (`.NET 10 WPF` + `WebView2`) que muestra paisajes reales en vivo (vídeo en directo) de lugares aleatorios del mundo, con un botón para cambiar al instante si no te convence el paisaje.
+App de escritorio para Windows (`.NET 10 WPF` + `WebView2`) y versión web en GitHub Pages que muestra paisajes reales en vivo (vídeo en directo) de lugares aleatorios del mundo, con un botón para cambiar al instante si no te convence el paisaje.
+
+## Versión web (GitHub Pages)
+
+[https://hersadev.github.io/WindowsPlay/](https://hersadev.github.io/WindowsPlay/)
+
+En modo web se publica automáticamente el contenido de `wwwroot/` mediante GitHub Actions, usando el catálogo compartido `wwwroot/catalog.json` y guardando favoritos y cámaras personalizadas en `localStorage`.
 
 ## Funcionalidades
 

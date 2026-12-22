@@ -1,9 +1,14 @@
 (() => {
   'use strict';
 
+  const isDesktop = Boolean(window.chrome?.webview);
+  const STORAGE_FAVS = 'windowsplay_favorites_v1';
+  const STORAGE_CUSTOM = 'windowsplay_custom_cams_v1';
+
   const state = {
     catalog: [],
     favorites: new Set(),
+    deadIds: new Set(),
     history: [],
     historyIndex: -1,
     current: null,
@@ -48,6 +53,9 @@
     btnDrawer: document.getElementById('btn-drawer'),
     btnCloseDrawer: document.getElementById('btn-close-drawer'),
     btnDiscover: document.getElementById('btn-discover'),
+    customCamForm: document.getElementById('custom-cam-form'),
+    customCamUrl: document.getElementById('custom-cam-url'),
+    customCamName: document.getElementById('custom-cam-name'),
     btnExternal: document.getElementById('btn-external'),
     btnFullscreen: document.getElementById('btn-fullscreen'),
     drawer: document.getElementById('drawer'),
@@ -66,10 +74,49 @@
     favoritos: 'Favoritos',
   };
 
-  function postNative(payload) {
+  function readStorageJson(key, fallback) {
     try {
-      window.chrome?.webview?.postMessage(payload);
-    } catch { /* running outside WebView2 */ }
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeStorageJson(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch { /* ignore storage errors */ }
+  }
+
+  function toggleFullscreen() {
+    if (isDesktop) {
+      window.chrome.webview.postMessage({ action: 'toggleFullscreen' });
+      return;
+    }
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }
+
+  function openExternal(url) {
+    if (!url) return;
+    if (isDesktop) {
+      window.chrome.webview.postMessage({ action: 'openExternal', url });
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  function updateWindowTitle(title) {
+    document.title = title;
+    if (isDesktop) {
+      try {
+        window.chrome.webview.postMessage({ action: 'setTitle', title });
+      } catch { /* ignore */ }
+    }
   }
 
   function showToast(msg, duration = 2400) {
@@ -139,20 +186,24 @@
     }
 
     if (!state.player) {
+      const playerVars = {
+        autoplay: 1,
+        mute: state.muted ? 1 : 0,
+        controls: 0,
+        rel: 0,
+        playsinline: 1,
+        modestbranding: 1,
+        iv_load_policy: 3,
+        disablekb: 1,
+        fs: 0,
+      };
+      if (window.location.origin && window.location.origin !== 'null') {
+        playerVars.origin = window.location.origin;
+      }
+
       state.player = new YT.Player('yt-player', {
         videoId,
-        playerVars: {
-          autoplay: 1,
-          mute: state.muted ? 1 : 0,
-          controls: 0,
-          rel: 0,
-          playsinline: 1,
-          modestbranding: 1,
-          iv_load_policy: 3,
-          disablekb: 1,
-          fs: 0,
-          origin: window.location.origin,
-        },
+        playerVars,
         events: {
           onReady: (ev) => {
             try {
@@ -162,7 +213,6 @@
             } catch {}
           },
           onStateChange: (ev) => {
-            // 1 = PLAYING
             if (ev.data === 1) {
               clearWatchdog();
               state.switching = false;
@@ -176,7 +226,6 @@
               state.paused = true;
               syncControlIcons();
             } else if (ev.data === 0) {
-              // Ended live stream -> skip to next
               handleStreamFailure('ended');
             }
           },
@@ -204,14 +253,14 @@
     const failed = state.current;
     state.consecutiveFailures += 1;
 
-    // Report dead stream to backend so we don't pick it again this session
-    fetch('/api/report-dead', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: failed.id, videoId: failed.videoId, reason }),
-    }).catch(() => {});
+    if (isDesktop) {
+      fetch('/api/report-dead', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: failed.id, videoId: failed.videoId, reason }),
+      }).catch(() => {});
+    }
 
-    // Try backup videoId first if present and different
     if (failed.backupVideoId && failed.backupVideoId !== failed.videoId && !failed._triedBackup) {
       failed._triedBackup = true;
       failed.videoId = failed.backupVideoId;
@@ -220,6 +269,8 @@
       ensureAndPlay(failed.videoId);
       return;
     }
+
+    state.deadIds.add(failed.id);
 
     if (state.consecutiveFailures >= 6) {
       state.switching = false;
@@ -249,7 +300,7 @@
       el.sourceDot.classList.add('hidden');
     }
     updateLocalClock();
-    postNative({ action: 'setTitle', title: `WindowsPlay — ${item.name} (En vivo)` });
+    updateWindowTitle(`WindowsPlay — ${item.name} (En vivo)`);
     syncFavIcon();
     renderDrawer();
   }
@@ -286,7 +337,7 @@
   }
 
   function playItem(item, pushHistory = true) {
-    state.current = item;
+    state.current = { ...item };
     state.switching = true;
     state.paused = false;
     el.btnNext.classList.add('loading');
@@ -295,17 +346,37 @@
       if (state.historyIndex < state.history.length - 1) {
         state.history = state.history.slice(0, state.historyIndex + 1);
       }
-      state.history.push(item);
+      state.history.push(state.current);
       if (state.history.length > 40) state.history.shift();
       state.historyIndex = state.history.length - 1;
     }
 
-    updateLocationHud(item);
+    updateLocationHud(state.current);
     syncControlIcons();
-    showTuning(item.name, item.country ? `${item.country} • Señal en directo` : 'Conectando con la cámara en directo...');
+    showTuning(
+      state.current.name,
+      state.current.country ? `${state.current.country} • Señal en directo` : 'Conectando con la cámara en directo...'
+    );
     armWatchdog();
-    ensureAndPlay(item.videoId);
+    ensureAndPlay(state.current.videoId);
     wakeHud();
+  }
+
+  function matchesCategory(item, category) {
+    if (category === 'all') return true;
+    if (category === 'favoritos') return state.favorites.has(item.id);
+    return item.category === category;
+  }
+
+  function pickLocalNext(recentIds) {
+    const pool = state.catalog.filter(
+      (item) => !state.deadIds.has(item.id) && matchesCategory(item, state.category)
+    );
+    if (pool.length === 0) return null;
+    const exclude = new Set(recentIds);
+    const fresh = pool.filter((x) => !exclude.has(x.id));
+    const source = fresh.length > 0 ? fresh : pool;
+    return source[Math.floor(Math.random() * source.length)];
   }
 
   async function goNext(isRetry = false) {
@@ -323,6 +394,23 @@
     const recentIds = state.history.slice(-8).map((x) => x.id);
     if (state.current && !recentIds.includes(state.current.id)) {
       recentIds.push(state.current.id);
+    }
+
+    if (!isDesktop) {
+      const next = pickLocalNext(recentIds);
+      if (!next) {
+        state.switching = false;
+        el.btnNext.classList.remove('loading');
+        if (state.category === 'favoritos') {
+          showToast('Todavía no tienes favoritos guardados');
+          hideTuning();
+        } else {
+          showTuning('Sin paisajes disponibles', 'Prueba otra categoría o añade una cámara.', 'SIN SEÑAL');
+        }
+        return;
+      }
+      playItem(next, true);
+      return;
     }
 
     try {
@@ -362,8 +450,7 @@
   function goPrev() {
     if (state.historyIndex <= 0) return;
     state.historyIndex -= 1;
-    const prev = state.history[state.historyIndex];
-    playItem(prev, false);
+    playItem(state.history[state.historyIndex], false);
   }
 
   function toggleMute() {
@@ -399,6 +486,21 @@
 
   async function toggleFavorite() {
     if (!state.current) return;
+
+    if (!isDesktop) {
+      if (state.favorites.has(state.current.id)) {
+        state.favorites.delete(state.current.id);
+        showToast('Quitado de favoritos', 1600);
+      } else {
+        state.favorites.add(state.current.id);
+        showToast('Guardado en favoritos', 1600);
+      }
+      writeStorageJson(STORAGE_FAVS, Array.from(state.favorites));
+      syncFavIcon();
+      renderDrawer();
+      return;
+    }
+
     try {
       const res = await fetch('/api/favorite', {
         method: 'POST',
@@ -436,11 +538,7 @@
   }
 
   function renderDrawer() {
-    const filtered = state.catalog.filter((item) => {
-      if (state.category === 'all') return true;
-      if (state.category === 'favoritos') return state.favorites.has(item.id);
-      return item.category === state.category;
-    });
+    const filtered = state.catalog.filter((item) => matchesCategory(item, state.category));
 
     el.drawerCount.textContent = `${filtered.length} ${filtered.length === 1 ? 'paisaje' : 'paisajes'} en "${categoryLabels[state.category] || 'Todo'}"`;
     el.drawerList.innerHTML = '';
@@ -451,7 +549,9 @@
       empty.textContent =
         state.category === 'favoritos'
           ? 'Aún no tienes paisajes favoritos. Pulsa el corazón mientras ves uno que te guste.'
-          : 'No hay paisajes en esta categoría todavía. Pulsa "Descubrir más paisajes en vivo".';
+          : isDesktop
+            ? 'No hay paisajes en esta categoría todavía. Pulsa "Descubrir más paisajes en vivo".'
+            : 'No hay paisajes en esta categoría. Puedes añadir uno pegando su enlace de YouTube arriba.';
       el.drawerList.appendChild(empty);
       return;
     }
@@ -489,7 +589,62 @@
     }
   }
 
+  function extractYouTubeId(input) {
+    const trimmed = input.trim();
+    if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+    try {
+      const url = new URL(trimmed);
+      if (url.hostname.includes('youtu.be')) {
+        const id = url.pathname.replace(/^\//, '').slice(0, 11);
+        return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+      }
+      const v = url.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = url.pathname.split('/').filter(Boolean);
+      const markerIdx = parts.findIndex((p) => p === 'live' || p === 'embed' || p === 'shorts');
+      if (markerIdx >= 0 && parts[markerIdx + 1]) {
+        const id = parts[markerIdx + 1].slice(0, 11);
+        return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function handleAddCustomCam(e) {
+    e.preventDefault();
+    const videoId = extractYouTubeId(el.customCamUrl.value);
+    if (!videoId) {
+      showToast('Introduce un enlace o ID de YouTube válido');
+      return;
+    }
+    const name = el.customCamName.value.trim() || `Cámara en vivo (${videoId})`;
+    const customList = readStorageJson(STORAGE_CUSTOM, []);
+    const item = {
+      id: `custom-${videoId}`,
+      videoId,
+      name,
+      country: 'Añadida por ti',
+      category: state.category === 'all' || state.category === 'favoritos' ? 'naturaleza' : state.category,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      channelName: 'YouTube',
+    };
+    if (!state.catalog.some((x) => x.id === item.id)) {
+      state.catalog.unshift(item);
+      customList.unshift(item);
+      writeStorageJson(STORAGE_CUSTOM, customList);
+    }
+    el.customCamUrl.value = '';
+    el.customCamName.value = '';
+    renderDrawer();
+    playItem(item, true);
+    toggleDrawer(false);
+    showToast('Cámara añadida y sintonizando');
+  }
+
   async function discoverMore() {
+    if (!isDesktop) return;
     el.btnDiscover.disabled = true;
     const orig = el.btnDiscover.querySelector('span').textContent;
     el.btnDiscover.querySelector('span').textContent = 'Buscando cámaras en vivo...';
@@ -509,6 +664,17 @@
   }
 
   async function loadCatalog() {
+    if (!isDesktop) {
+      const res = await fetch('./catalog.json', { cache: 'no-store' });
+      const baseItems = await res.json();
+      const customItems = readStorageJson(STORAGE_CUSTOM, []);
+      state.catalog = [...customItems, ...baseItems];
+      state.favorites = new Set(readStorageJson(STORAGE_FAVS, []));
+      syncFavIcon();
+      renderDrawer();
+      return;
+    }
+
     const res = await fetch('/api/catalog');
     const data = await res.json();
     state.catalog = data.items || [];
@@ -522,10 +688,7 @@
       window.addEventListener(evt, wakeHud, { passive: true });
     });
 
-    el.interactionLayer.addEventListener('dblclick', () => {
-      postNative({ action: 'toggleFullscreen' });
-    });
-
+    el.interactionLayer.addEventListener('dblclick', toggleFullscreen);
     el.btnNext.addEventListener('click', () => goNext(false));
     el.btnPrev.addEventListener('click', goPrev);
     el.btnMute.addEventListener('click', toggleMute);
@@ -535,10 +698,11 @@
     el.btnDrawer.addEventListener('click', () => toggleDrawer());
     el.btnCloseDrawer.addEventListener('click', () => toggleDrawer(false));
     el.btnDiscover.addEventListener('click', discoverMore);
-    el.btnFullscreen.addEventListener('click', () => postNative({ action: 'toggleFullscreen' }));
+    el.customCamForm.addEventListener('submit', handleAddCustomCam);
+    el.btnFullscreen.addEventListener('click', toggleFullscreen);
     el.btnExternal.addEventListener('click', () => {
       if (state.current?.videoId) {
-        postNative({ action: 'openExternal', url: `https://www.youtube.com/watch?v=${state.current.videoId}` });
+        openExternal(`https://www.youtube.com/watch?v=${state.current.videoId}`);
       }
     });
 
@@ -576,6 +740,9 @@
         toggleFitMode();
       } else if (e.key === 'l' || e.key === 'L') {
         toggleDrawer();
+      } else if (e.key === 'F11' && !isDesktop) {
+        e.preventDefault();
+        toggleFullscreen();
       } else if (e.key === 'Escape' && el.body.classList.contains('drawer-open')) {
         toggleDrawer(false);
       }
@@ -583,6 +750,11 @@
   }
 
   async function init() {
+    if (!isDesktop) {
+      el.btnDiscover.classList.add('hidden');
+      el.customCamForm.classList.remove('hidden');
+    }
+
     bindEvents();
     loadYouTubeApi();
     state.clockTimer = setInterval(updateLocalClock, 30000);
